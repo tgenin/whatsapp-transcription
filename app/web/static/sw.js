@@ -16,11 +16,11 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
+// Keep the shared file until the page reads it (index.html deletes it then).
+// A new share replaces the previous one.
 async function handleShareTarget(request) {
-  const formData = await request.formData();
-  const file = formData.get("audio");
-
-  if (file) {
+  const file = (await request.formData()).get("audio");
+  if (file instanceof File) {
     const cache = await caches.open(SHARE_TARGET_CACHE);
     await cache.put(
       SHARED_AUDIO_KEY,
@@ -32,6 +32,5 @@ async function handleShareTarget(request) {
       })
     );
   }
-
-  return Response.redirect("/?shared=1", 303);
+  return Response.redirect("/", 303);
 }

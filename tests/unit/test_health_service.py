@@ -2,7 +2,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from app.core.exceptions import ModelUnavailableError
+from app.core.exceptions import ModelUnavailableError, TranscriptionBusyError
 from app.models.schemas import TranscriptResponse
 from app.services.health import check_health
 from app.services.transcription import TranscriptionService
@@ -41,4 +41,11 @@ def test_check_health_raises_when_output_does_not_match(
     )
 
     with pytest.raises(ModelUnavailableError):
+        check_health(mock_service)
+
+
+def test_check_health_propagates_busy_engine(mock_service: MagicMock) -> None:
+    mock_service.transcribe.side_effect = TranscriptionBusyError("busy")
+
+    with pytest.raises(TranscriptionBusyError):
         check_health(mock_service)

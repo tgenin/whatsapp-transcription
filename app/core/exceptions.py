@@ -1,7 +1,6 @@
 class TranscriptionAPIError(Exception):
     status_code: int = 500
     error_code: str = "internal_error"
-    headers: dict[str, str] | None = None
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
@@ -11,7 +10,6 @@ class TranscriptionAPIError(Exception):
 class UnauthorizedError(TranscriptionAPIError):
     status_code = 401
     error_code = "unauthorized"
-    headers = {"WWW-Authenticate": "Basic"}
 
 
 class EmptyFileError(TranscriptionAPIError):
@@ -19,13 +17,8 @@ class EmptyFileError(TranscriptionAPIError):
     error_code = "empty_file"
 
 
-class UnsupportedAudioFormatError(TranscriptionAPIError):
-    status_code = 400
-    error_code = "unsupported_audio_format"
-
-
 class FileTooLargeError(TranscriptionAPIError):
-    status_code = 400
+    status_code = 413
     error_code = "file_too_large"
 
 
@@ -37,6 +30,11 @@ class InvalidLanguageError(TranscriptionAPIError):
 class AudioDecodingError(TranscriptionAPIError):
     status_code = 422
     error_code = "audio_decoding_error"
+
+
+class TranscriptionBusyError(TranscriptionAPIError):
+    status_code = 429
+    error_code = "transcription_busy"
 
 
 class TranscriptionEngineError(TranscriptionAPIError):

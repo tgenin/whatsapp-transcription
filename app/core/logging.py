@@ -9,13 +9,12 @@ def configure_logging(level: str = "INFO") -> None:
 
     logging.basicConfig(format="%(message)s", stream=sys.stdout, level=numeric_level)
 
+    # Never log transcripts, uploaded data, error messages or tracebacks:
+    # they can contain the content of private voice notes.
     structlog.configure(
         processors=[
-            structlog.contextvars.merge_contextvars,
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso"),
-            structlog.processors.StackInfoRenderer(),
-            structlog.processors.format_exc_info,
             structlog.processors.JSONRenderer(),
         ],
         wrapper_class=structlog.make_filtering_bound_logger(numeric_level),

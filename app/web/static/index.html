@@ -8,87 +8,187 @@
     <title>WhatsApp Transcription</title>
     <style>
       body {
-        font-family: system-ui, sans-serif;
+        font: 1rem/1.5 system-ui, sans-serif;
         max-width: 32rem;
-        margin: 3rem auto;
-        padding: 0 1rem;
+        margin: 2rem auto;
+        padding: 0 1.25rem;
+        color: #172f2b;
       }
-      form {
-        display: flex;
-        flex-direction: column;
-        gap: 0.75rem;
+      h1 { font-size: 1.65rem; line-height: 1.2; margin-bottom: 1.5rem; }
+      #upload-form { display: grid; gap: .5rem; }
+      label { font-weight: 600; }
+      input, select, button {
+        box-sizing: border-box;
+        width: 100%;
+        min-width: 0;
+        padding: .75rem;
+        border: 1px solid #a7bbb6;
+        border-radius: .65rem;
+        background: white;
+        color: inherit;
+        font: inherit;
       }
-      button {
-        padding: 0.5rem;
-        cursor: pointer;
-      }
-      pre {
+      input, select { margin-bottom: .65rem; }
+      button { cursor: pointer; font-weight: 600; color: #086451; }
+      button[type="submit"] { background: #086451; color: white; border: 0; }
+      button:disabled { opacity: .6; cursor: default; }
+      #cancel { color: #9c302a; }
+      progress { width: 100%; accent-color: #086451; }
+      #status { margin: 1rem 0 .25rem; }
+      #status[data-error] { color: #9c302a; }
+      #result {
         white-space: pre-wrap;
-        word-break: break-word;
-        background: #f2f2f2;
+        overflow-wrap: anywhere;
+        background: #eef6f3;
         padding: 1rem;
-        border-radius: 0.25rem;
+        border-radius: .65rem;
       }
+      #result:empty { display: none; }
+      form[action="/logout"] { margin-top: 2rem; }
+      form[action="/logout"] button { border: 0; font-weight: 400; }
     </style>
   </head>
   <body>
-    <h1>Transcription de note vocale</h1>
-    <form id="upload-form">
-      <input type="file" id="audio" accept=".opus,.ogg" required />
-      <select id="language" required>
-        <option value="fr" selected>Français</option>
-        <option value="en">English</option>
-      </select>
-      <button type="submit">Transcrire</button>
-    </form>
-    <pre id="result"></pre>
+    <main>
+      <h1>Transcription de note vocale</h1>
+      <form id="upload-form">
+        <label for="audio">Fichier audio</label>
+        <input type="file" id="audio" accept=".opus,.ogg" required />
+        <label for="language">Langue du vocal</label>
+        <select id="language" required>
+          <option value="fr" selected>Français</option>
+          <option value="en">English</option>
+        </select>
+        <button type="submit">Transcrire</button>
+        <button type="button" id="cancel" hidden>Annuler</button>
+      </form>
+      <p id="status" role="status"></p>
+      <progress id="progress" max="100" aria-label="Envoi du fichier" hidden></progress>
+      <button id="copy" hidden>Copier le texte</button>
+      <p id="result" dir="auto"></p>
+      <form method="post" action="/logout"><button>Se déconnecter</button></form>
+    </main>
     <script>
       const form = document.getElementById("upload-form");
+      const audio = document.getElementById("audio");
+      const language = document.getElementById("language");
+      const submit = form.querySelector('[type="submit"]');
+      const cancel = document.getElementById("cancel");
+      const progress = document.getElementById("progress");
+      const message = document.getElementById("status");
       const result = document.getElementById("result");
+      const copy = document.getElementById("copy");
+      let active = null;
 
-      form.addEventListener("submit", async (event) => {
+      const ERRORS = {
+        file_too_large: "Fichier trop volumineux. Choisis un fichier plus petit.",
+        empty_file: "Le fichier est vide. Choisis un autre vocal.",
+        audio_decoding_error: "Audio illisible. Vérifie le fichier ou partage-le à nouveau.",
+        invalid_language: "Langue non prise en charge.",
+        transcription_busy: "Une transcription est déjà en cours. Réessaie dans quelques instants.",
+        model_unavailable: "Serveur pas prêt. Réessaie dans quelques instants.",
+      };
+
+      function show(text, error = false) {
+        message.textContent = text;
+        message.toggleAttribute("data-error", error);
+      }
+
+      function resetResult() {
+        show("");
+        result.textContent = "";
+        copy.hidden = true;
+        submit.textContent = "Transcrire";
+      }
+
+      function finish() {
+        active = null;
+        audio.disabled = language.disabled = submit.hidden = false;
+        progress.hidden = cancel.hidden = true;
+      }
+
+      function failure(text) {
+        finish();
+        submit.textContent = "Réessayer";
+        show(text, true);
+      }
+
+      audio.addEventListener("change", resetResult);
+      language.addEventListener("change", resetResult);
+      cancel.addEventListener("click", () => active?.abort());
+      window.addEventListener("pagehide", () => active?.abort());
+
+      form.addEventListener("submit", event => {
         event.preventDefault();
-        const formData = new FormData();
-        formData.append("audio", document.getElementById("audio").files[0]);
-        formData.append("language", document.getElementById("language").value);
+        if (active || !audio.files.length) return;
+        resetResult();
+        const xhr = new XMLHttpRequest();
+        active = xhr;
+        audio.disabled = language.disabled = submit.hidden = true;
+        cancel.hidden = progress.hidden = false;
+        progress.value = 0;
+        show("Envoi en cours…");
 
-        result.textContent = "Transcription en cours...";
-        const response = await fetch("/transcript", { method: "POST", body: formData });
-        const data = await response.json();
-        result.textContent = response.ok ? data.text : `Erreur : ${data.message}`;
+        // XHR rather than fetch: only XHR reports upload progress.
+        xhr.open("POST", "/transcript?" + new URLSearchParams({ language: language.value }));
+        xhr.setRequestHeader("Content-Type", "audio/ogg");
+        xhr.responseType = "json";
+        xhr.upload.onprogress = event => {
+          if (!event.lengthComputable) return;
+          progress.value = Math.floor(100 * event.loaded / event.total);
+          show(`Envoi du fichier · ${progress.value} %`);
+        };
+        xhr.upload.onload = () => {
+          progress.hidden = true;
+          show("Transcription en cours, garde cette page ouverte.");
+        };
+        xhr.onabort = () => failure("Demande annulée. Tu peux réessayer avec le même fichier.");
+        xhr.onerror = () => failure("Connexion interrompue. Vérifie le réseau et réessaie.");
+        xhr.onload = () => {
+          if (xhr.status === 401) {
+            location.replace("/login");
+            return;
+          }
+          if (xhr.status !== 200) {
+            failure(ERRORS[xhr.response?.error_code] ?? "Transcription impossible. Réessaie dans quelques instants.");
+            return;
+          }
+          finish();
+          result.textContent = xhr.response.text;
+          copy.hidden = !result.textContent.trim();
+          show(copy.hidden ? "Aucune parole détectée." : "Transcription terminée.");
+        };
+        xhr.send(audio.files[0]);
+      });
+
+      copy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(result.textContent);
+          show("Texte copié.");
+        } catch {
+          show("Sélectionne le texte pour le copier manuellement.", true);
+        }
       });
 
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("/sw.js");
       }
 
-      const SHARE_TARGET_CACHE = "share-target-cache";
-      const SHARED_AUDIO_KEY = "/shared-audio";
-
+      // A file shared from WhatsApp waits in Cache Storage (see sw.js) until this
+      // page loads, even if a login happened in between. It is removed once read.
       async function prefillSharedAudio() {
-        if (new URLSearchParams(location.search).get("shared") !== "1") {
-          return;
-        }
-        history.replaceState(null, "", location.pathname);
-
-        if (!("caches" in window)) {
-          return;
-        }
-        const cache = await caches.open(SHARE_TARGET_CACHE);
-        const response = await cache.match(SHARED_AUDIO_KEY);
-        if (!response) {
-          return;
-        }
-        await cache.delete(SHARED_AUDIO_KEY);
-
+        if (!("caches" in window)) return;
+        const cache = await caches.open("share-target-cache");
+        const response = await cache.match("/shared-audio");
+        if (!response) return;
+        await cache.delete("/shared-audio");
         const blob = await response.blob();
-        const filename = response.headers.get("X-Shared-Filename") || "shared-audio.ogg";
-        const file = new File([blob], filename, { type: blob.type });
-
-        const dataTransfer = new DataTransfer();
-        dataTransfer.items.add(file);
-        document.getElementById("audio").files = dataTransfer.files;
-        document.getElementById("language").focus();
+        const name = response.headers.get("X-Shared-Filename") || "shared-audio.ogg";
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([blob], name, { type: blob.type }));
+        audio.files = transfer.files;
+        resetResult();
+        language.focus();
       }
 
       prefillSharedAudio();

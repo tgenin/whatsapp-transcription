@@ -1,46 +1,81 @@
+import asyncio
 from pathlib import Path
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import FileResponse, RedirectResponse
+import structlog
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import FileResponse, RedirectResponse, Response
 
-from app.core.security import verify_credentials
+from app.core.config import Settings, get_settings
+from app.core.security import SESSION_KEY, is_authenticated, password_matches
 
 STATIC_DIR = Path(__file__).parent / "static"
+FAILED_LOGIN_DELAY_SECONDS = 1.0
 
 router = APIRouter()
+log = structlog.get_logger()
 
 
-@router.get("/", dependencies=[Depends(verify_credentials)])
-def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+@router.get("/", response_model=None)
+def index(request: Request) -> Response:
+    if not is_authenticated(request):
+        return RedirectResponse("/login", status_code=303)
+    return FileResponse(
+        STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"}
+    )
 
 
+@router.get("/login", response_model=None)
+def login_page(request: Request) -> Response:
+    if is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    return FileResponse(STATIC_DIR / "login.html")
+
+
+@router.post("/login")
+async def login(
+    request: Request,
+    password: str = Form(...),
+    settings: Settings = Depends(get_settings),
+) -> RedirectResponse:
+    if not password_matches(password, settings):
+        log.warning("login_failed")
+        # Slow down guessing; the proxy rate limit is the real barrier.
+        await asyncio.sleep(FAILED_LOGIN_DELAY_SECONDS)
+        return RedirectResponse("/login?error=1", status_code=303)
+    request.session.clear()
+    request.session[SESSION_KEY] = True
+    log.info("login_succeeded")
+    return RedirectResponse("/", status_code=303)
+
+
+@router.post("/logout")
+def logout(request: Request) -> RedirectResponse:
+    request.session.clear()
+    return RedirectResponse("/login", status_code=303)
+
+
+# The manifest, icon and service worker hold no secrets. Android's WebAPK
+# minting service fetches the manifest and icon from its own servers without
+# our cookie, so gating them would silently break PWA install.
 @router.get("/manifest.json")
 def manifest() -> FileResponse:
-    # Unauthenticated: Android's WebAPK minting service fetches the manifest
-    # and icons from its own servers, with no way to send our Basic Auth
-    # credentials. Gating these behind auth silently breaks PWA install
-    # (Chrome falls back to a plain bookmark shortcut, which never
-    # registers as an OS share target). No secrets live in this file.
     return FileResponse(
         STATIC_DIR / "manifest.json", media_type="application/manifest+json"
     )
 
 
-@router.get("/sw.js", dependencies=[Depends(verify_credentials)])
+@router.get("/icon.svg")
+def icon() -> FileResponse:
+    return FileResponse(STATIC_DIR / "icon.svg", media_type="image/svg+xml")
+
+
+@router.get("/sw.js")
 def service_worker() -> FileResponse:
     return FileResponse(STATIC_DIR / "sw.js", media_type="application/javascript")
 
 
-@router.get("/icon.svg")
-def icon() -> FileResponse:
-    # Unauthenticated for the same reason as /manifest.json above.
-    return FileResponse(STATIC_DIR / "icon.svg", media_type="image/svg+xml")
-
-
-@router.post("/share-target", dependencies=[Depends(verify_credentials)])
+@router.post("/share-target")
 def share_target() -> RedirectResponse:
-    # The service worker (sw.js) is expected to intercept this navigation
-    # client-side before it reaches the network. This is a defensive
-    # fallback for the rare case it hasn't taken control yet.
-    return RedirectResponse(url="/", status_code=303)
+    # The service worker intercepts this POST before it reaches the network.
+    # This fallback only runs if the worker has not taken control yet.
+    return RedirectResponse("/", status_code=303)

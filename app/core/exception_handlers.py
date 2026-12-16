@@ -12,27 +12,18 @@ log = get_logger()
 async def transcription_api_error_handler(
     request: Request, exc: TranscriptionAPIError
 ) -> JSONResponse:
-    log.warning(
-        "transcription_api_error",
-        error_code=exc.error_code,
-        message=exc.message,
-        path=request.url.path,
-    )
+    log.warning("transcription_api_error", error_code=exc.error_code)
     return JSONResponse(
         status_code=exc.status_code,
         content={"error_code": exc.error_code, "message": exc.message},
-        headers=exc.headers,
     )
 
 
 async def validation_error_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
-    log.warning(
-        "request_validation_error",
-        errors=exc.errors(),
-        path=request.url.path,
-    )
+    # The errors can echo the submitted values, so they are not logged.
+    log.warning("request_validation_error")
     return JSONResponse(
         status_code=422,
         content={
@@ -44,12 +35,7 @@ async def validation_error_handler(
 
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    log.error(
-        "unhandled_exception",
-        error=str(exc),
-        path=request.url.path,
-        exc_info=exc,
-    )
+    log.error("unhandled_exception", error_type=type(exc).__name__)
     return JSONResponse(
         status_code=500,
         content={

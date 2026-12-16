@@ -10,9 +10,9 @@ from app.core.exceptions import (
     InvalidLanguageError,
     ModelUnavailableError,
     TranscriptionAPIError,
+    TranscriptionBusyError,
     TranscriptionEngineError,
     UnauthorizedError,
-    UnsupportedAudioFormatError,
 )
 
 
@@ -20,8 +20,8 @@ from app.core.exceptions import (
     ("exc_class", "expected_status_code", "expected_error_code"),
     [
         (EmptyFileError, 400, "empty_file"),
-        (UnsupportedAudioFormatError, 400, "unsupported_audio_format"),
-        (FileTooLargeError, 400, "file_too_large"),
+        (FileTooLargeError, 413, "file_too_large"),
+        (TranscriptionBusyError, 429, "transcription_busy"),
         (InvalidLanguageError, 400, "invalid_language"),
         (AudioDecodingError, 422, "audio_decoding_error"),
         (TranscriptionEngineError, 500, "transcription_engine_error"),
@@ -44,8 +44,8 @@ def test_exception_status_code_and_error_code(
 def test_all_exceptions_are_transcription_api_errors() -> None:
     for exc_class in (
         EmptyFileError,
-        UnsupportedAudioFormatError,
         FileTooLargeError,
+        TranscriptionBusyError,
         InvalidLanguageError,
         AudioDecodingError,
         TranscriptionEngineError,
@@ -105,7 +105,7 @@ def test_transcription_api_error_handler_maps_503(client: TestClient) -> None:
     }
 
 
-def test_transcription_api_error_handler_sends_www_authenticate_header(
+def test_unauthorized_does_not_trigger_browser_basic_prompt(
     client: TestClient,
 ) -> None:
     response = client.get("/unauthorized")
@@ -115,7 +115,7 @@ def test_transcription_api_error_handler_sends_www_authenticate_header(
         "error_code": "unauthorized",
         "message": "Invalid credentials",
     }
-    assert response.headers["www-authenticate"] == "Basic"
+    assert "www-authenticate" not in response.headers
 
 
 def test_validation_error_handler_returns_422(client: TestClient) -> None:

@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,7 +12,8 @@ class Settings(BaseSettings):
     whisper_compute_type: str = "int8"
     max_upload_size_bytes: int = 25 * 1024 * 1024
     log_level: str = "INFO"
-    ui_password: SecretStr
+    ui_password: SecretStr = Field(min_length=1)
+    session_secret: SecretStr = Field(min_length=32)
 
 
 @lru_cache

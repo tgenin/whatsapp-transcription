@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings, get_settings
-from app.core.security import verify_credentials
+from app.core.security import require_session
 from app.main import app
 from app.services.transcription import TranscriptionService, get_transcription_service
 
@@ -25,7 +25,7 @@ def client() -> TestClient:
     app.dependency_overrides[get_transcription_service] = lambda: TranscriptionService(
         settings
     )
-    app.dependency_overrides[verify_credentials] = lambda: None
+    app.dependency_overrides[require_session] = lambda: None
     return TestClient(app)
 
 
@@ -33,9 +33,9 @@ def client() -> TestClient:
 def test_transcript_endpoint_transcribes_real_audio(client: TestClient) -> None:
     with FIXTURE_PATH.open("rb") as audio_file:
         response = client.post(
-            "/transcript",
-            files={"audio": ("sample_fr.opus", audio_file, "audio/ogg")},
-            data={"language": "fr"},
+            "/transcript?language=fr",
+            content=audio_file.read(),
+            headers={"Content-Type": "audio/ogg"},
         )
 
     assert response.status_code == 200

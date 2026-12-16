@@ -1,4 +1,5 @@
 import pytest
+from pydantic import ValidationError
 
 from app.core.config import Settings, get_settings
 
@@ -38,3 +39,12 @@ def test_settings_reads_whisper_model_path_from_environment(
     settings = Settings(_env_file=None, ui_password="test-password")
 
     assert settings.whisper_model_path == "/models/faster-whisper-small"
+
+
+@pytest.mark.parametrize(
+    ("ui_password", "session_secret"),
+    [("", "s" * 32), ("secret", "too-short")],
+)
+def test_settings_rejects_weak_secrets(ui_password: str, session_secret: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, ui_password=ui_password, session_secret=session_secret)

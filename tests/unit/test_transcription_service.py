@@ -8,6 +8,7 @@ from app.core.config import Settings
 from app.core.exceptions import (
     AudioDecodingError,
     InvalidLanguageError,
+    TranscriptionBusyError,
     TranscriptionEngineError,
 )
 from app.services import transcription as transcription_module
@@ -117,3 +118,24 @@ def test_get_transcription_service_is_a_singleton(mock_model: MagicMock) -> None
     assert first is second
 
     get_transcription_service.cache_clear()
+
+
+def test_transcribe_rejects_concurrent_call(
+    service: TranscriptionService, mock_model: MagicMock
+) -> None:
+    def transcribe_while_busy(*args: object, **kwargs: object) -> None:
+        with pytest.raises(TranscriptionBusyError):
+            service.transcribe(b"other-audio", "en")
+        raise RuntimeError("stop")
+
+    mock_model.transcribe.side_effect = transcribe_while_busy
+
+    with pytest.raises(TranscriptionEngineError):
+        service.transcribe(b"audio-bytes", "en")
+    # The lock is released after a failure.
+    mock_model.transcribe.side_effect = None
+    mock_model.transcribe.return_value = (
+        [],
+        SimpleNamespace(language="en", duration=0),
+    )
+    assert service.transcribe(b"audio-bytes", "en").text == ""

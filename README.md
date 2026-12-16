@@ -1,6 +1,6 @@
 # whatsapp-transcription
 
-A single-endpoint FastAPI service that transcribes WhatsApp voice notes (Opus audio) to text, running fully locally via [faster-whisper](https://github.com/SYSTRAN/faster-whisper).
+A single-user FastAPI service that transcribes WhatsApp voice notes (Opus audio) to text, running fully locally via [faster-whisper](https://github.com/SYSTRAN/faster-whisper).
 
 ## Requirements
 
@@ -14,6 +14,7 @@ No `ffmpeg` system install is needed — audio decoding is handled by PyAV, whic
 ```bash
 uv sync
 cp .env.example .env
+python -c "import secrets; print(secrets.token_hex(32))"  # paste as SESSION_SECRET
 ```
 
 The first transcription request needs internet access once, to download the Whisper model weights (cached locally afterwards under `~/.cache/huggingface`). Every request after that — including the model inference itself — runs fully offline; no audio or transcript ever leaves the machine.
@@ -31,7 +32,8 @@ Settings are read from environment variables (see `.env.example`):
 | `WHISPER_COMPUTE_TYPE`   | `int8`     | CTranslate2 compute type                               |
 | `MAX_UPLOAD_SIZE_BYTES`  | `26214400` | Upload size cap (25 MB)                                |
 | `LOG_LEVEL`              | `INFO`     | structlog log level                                    |
-| `UI_PASSWORD`            | _required_ | Password protecting the web UI and the API             |
+| `UI_PASSWORD`            | _required_ | Password for the login page                            |
+| `SESSION_SECRET`         | _required_ | Signs the session cookie (≥ 32 characters); changing it signs out every device |
 
 ## Running
 
@@ -39,17 +41,19 @@ Settings are read from environment variables (see `.env.example`):
 make run
 ```
 
-Starts the API at `http://127.0.0.1:8000` with auto-reload.
+Starts the app at `http://localhost:8000` with auto-reload. Use `localhost` rather than `127.0.0.1`: the session cookie is `Secure`, and browsers only accept it over plain HTTP on `localhost`.
 
 ## Usage
 
-```bash
-curl -X POST http://127.0.0.1:8000/transcript \
-  -F "audio=@voice_note.opus" \
-  -F "language=en"
+Log in on the web page. The page sends the audio file as the raw request body:
+
+```
+POST /transcript?language=fr
+Content-Type: audio/ogg
+<audio bytes>
 ```
 
-Response:
+The endpoint requires the session cookie (`401 unauthorized` otherwise) and reads the body only after checking it. Response:
 
 ```json
 {
@@ -60,11 +64,11 @@ Response:
 }
 ```
 
-`language` is required and never auto-detected — a valid ISO 639-1 code must be supplied. Accepted audio extensions: `.opus`, `.ogg`.
+`language` defaults to `fr` and is never auto-detected. A file that cannot be decoded returns `422 audio_decoding_error`; only one transcription runs at a time, a second one gets `429 transcription_busy`.
 
 ### Web UI
 
-A minimal upload page is served at `http://127.0.0.1:8000/`. Both the page and the `/transcript` API are protected by HTTP Basic Auth: the browser will prompt for a username and password — the username is ignored, only the password (`UI_PASSWORD`) is checked.
+The upload page is served at `/`. Without a session it redirects to `/login`, which asks for `UI_PASSWORD` and sets a signed, `HttpOnly`, `Secure`, `SameSite=Lax` cookie valid for 30 days. The page shows upload progress and lets you cancel, retry and copy the transcript.
 
 #### Share from WhatsApp (Android)
 
@@ -78,17 +82,16 @@ This lands directly on the upload page with the audio file already attached — 
 
 - Requires HTTPS (Chrome only allows PWA install and share targets over HTTPS or `localhost`).
 - Android/Chrome only — Safari on iOS doesn't support the Web Share Target API.
-- If the browser's cached Basic Auth credentials for the site have expired, it may prompt you to log in again, same as any other visit.
-- `/manifest.json` and `/icon.svg` are intentionally not password-protected: a proper installable app (the kind that shows up in the OS share sheet) requires Android's WebAPK minting service to fetch these from its own servers, which cannot send our credentials. Everything else (the page itself, `/transcript`, `/sw.js`) stays behind Basic Auth.
+- If the session has expired, you log in first; the shared file is kept by the service worker and attached once the page loads.
+- `/manifest.json`, `/icon.svg` and `/sw.js` are public (no secrets in them): Android's WebAPK minting service fetches the manifest and icon from its own servers, without our cookie.
 - If you installed the app before this share-target support existed (or before this fix), remove it from your home screen and reinstall from Chrome — Android only registers share targets at (re)install time.
 
-## Health check
+## Health checks
 
-```bash
-curl http://127.0.0.1:8000/health
-```
+Both endpoints are unauthenticated.
 
-`GET /health` is unauthenticated (so container orchestrators can probe it without credentials) and runs a real transcription of a bundled sample clip that only says "Bonjour". A `200` response means the model is loaded and actually producing correct output, not just that the process is up:
+- `GET /ready` returns `{"status": "ready"}` once the model is loaded, without running inference. The Docker `HEALTHCHECK` calls it every 30 seconds.
+- `GET /health` runs a real transcription of a bundled sample clip that only says "Bonjour". A `200` response means the model is loaded and actually producing correct output, not just that the process is up:
 
 ```json
 {
@@ -97,7 +100,11 @@ curl http://127.0.0.1:8000/health
 }
 ```
 
-If the model fails to load, inference errors out, or the output doesn't match, it returns `503` with `error_code: model_unavailable`. The Docker image's `HEALTHCHECK` calls this endpoint.
+If inference errors out or the output doesn't match, it returns `503` with `error_code: model_unavailable`; `429` if a transcription is already running.
+
+## Logs
+
+JSON logs via structlog. They never contain transcripts, audio, error messages or tracebacks, only event names and codes. `transcription_completed` carries `source=transcript` or `source=health`. Uvicorn access logs are disabled.
 
 ## Offline deployment
 
@@ -129,6 +136,7 @@ The integration test (`@pytest.mark.integration`) runs a real transcription with
 
 ## Known limitations
 
-- **No concurrency limit**: nothing bounds the number of simultaneous transcriptions; CTranslate2 releases the GIL, so FastAPI's threadpool gives some real parallelism, but there's no queue or semaphore. Fine for personal use; a shared multi-user deployment would need one.
+- **Single user by design**: one transcription at a time, no per-user limits.
+- **Cancelling in the page** aborts the request, but the server finishes the current transcription.
 - **No duration guard**: only a byte-size cap is enforced on upload. A long, low-bitrate recording could pass the size check but still be slow to transcribe.
 - **No request timeout**: a stuck or very long transcription will hold the connection open indefinitely.

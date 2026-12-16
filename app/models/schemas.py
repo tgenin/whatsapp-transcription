@@ -16,3 +16,7 @@ class ErrorResponse(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     transcribed_text: str
+
+
+class ReadyResponse(BaseModel):
+    status: str

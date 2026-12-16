@@ -1,19 +1,23 @@
 import secrets
 
-from fastapi import Depends
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi import Request
 
-from app.core.config import Settings, get_settings
+from app.core.config import Settings
 from app.core.exceptions import UnauthorizedError
 
-security = HTTPBasic(auto_error=False)
+SESSION_KEY = "authenticated"
+SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 
 
-def verify_credentials(
-    credentials: HTTPBasicCredentials | None = Depends(security),
-    settings: Settings = Depends(get_settings),
-) -> None:
-    if credentials is None or not secrets.compare_digest(
-        credentials.password, settings.ui_password.get_secret_value()
-    ):
-        raise UnauthorizedError("Invalid credentials")
+def password_matches(password: str, settings: Settings) -> bool:
+    expected = settings.ui_password.get_secret_value()
+    return secrets.compare_digest(password.encode(), expected.encode())
+
+
+def is_authenticated(request: Request) -> bool:
+    return request.session.get(SESSION_KEY) is True
+
+
+def require_session(request: Request) -> None:
+    if not is_authenticated(request):
+        raise UnauthorizedError("Session missing or expired")

@@ -47,6 +47,16 @@ def test_health_returns_ok_without_credentials(client: TestClient) -> None:
     assert response.json() == {"status": "ok", "transcribed_text": "Bonjour"}
 
 
+def test_ready_returns_ready_without_running_inference(client: TestClient) -> None:
+    fake_service = FakeTranscriptionService(error=AssertionError("must not run"))
+    app.dependency_overrides[get_transcription_service] = lambda: fake_service
+
+    response = client.get("/ready")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ready"}
+
+
 @pytest.mark.parametrize(
     "fake_service",
     [

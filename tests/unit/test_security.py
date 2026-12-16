@@ -1,29 +1,42 @@
 import pytest
-from fastapi.security import HTTPBasicCredentials
+from starlette.requests import Request
 
 from app.core.config import Settings
 from app.core.exceptions import UnauthorizedError
-from app.core.security import verify_credentials
+from app.core.security import (
+    SESSION_KEY,
+    is_authenticated,
+    password_matches,
+    require_session,
+)
 
 
-@pytest.fixture
-def settings() -> Settings:
-    return Settings(_env_file=None, ui_password="secret")
+def make_request(session: dict[str, object]) -> Request:
+    return Request({"type": "http", "session": session})
 
 
-def test_verify_credentials_accepts_correct_password(settings: Settings) -> None:
-    credentials = HTTPBasicCredentials(username="anyone", password="secret")
+@pytest.mark.parametrize(
+    ("password", "expected"),
+    [("secret", True), ("wrong", False), ("", False), ("sécret", False)],
+)
+def test_password_matches(password: str, expected: bool) -> None:
+    settings = Settings(_env_file=None, ui_password="secret")
 
-    assert verify_credentials(credentials, settings) is None
+    assert password_matches(password, settings) is expected
 
 
-def test_verify_credentials_rejects_wrong_password(settings: Settings) -> None:
-    credentials = HTTPBasicCredentials(username="anyone", password="wrong")
+@pytest.mark.parametrize(
+    ("session", "expected"),
+    [({SESSION_KEY: True}, True), ({}, False), ({SESSION_KEY: "yes"}, False)],
+)
+def test_is_authenticated(session: dict[str, object], expected: bool) -> None:
+    assert is_authenticated(make_request(session)) is expected
 
+
+def test_require_session_rejects_missing_session() -> None:
     with pytest.raises(UnauthorizedError):
-        verify_credentials(credentials, settings)
+        require_session(make_request({}))
 
 
-def test_verify_credentials_rejects_missing_credentials(settings: Settings) -> None:
-    with pytest.raises(UnauthorizedError):
-        verify_credentials(None, settings)
+def test_require_session_accepts_valid_session() -> None:
+    assert require_session(make_request({SESSION_KEY: True})) is None
